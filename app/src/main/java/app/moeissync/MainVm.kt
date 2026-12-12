@@ -15,7 +15,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
-enum class Screen { Home, Login, Proof, Settings, Crashes }
+enum class Screen { Home, Login, Proof, Settings, Crashes, OtherClass }
 
 enum class Mark { CHECKED_IN, NO_CHECKIN, NOT_IN_EDATANG, NO_DATA }
 
@@ -334,6 +334,48 @@ class MainVm : ViewModel() {
             } finally {
                 busy = null
             }
+        }
+    }
+
+    // ---- "Semak kelas lain": eDatang only, any class ----
+    data class ApiStudent(val name: String, val present: Boolean, val time: String?, val late: Boolean)
+
+    var otherClasses by mutableStateOf<List<String>>(emptyList())
+    var otherClass by mutableStateOf<String?>(null)
+    var otherDate by mutableStateOf(LocalDate.now())
+    var otherList by mutableStateOf<List<ApiStudent>>(emptyList())
+    var otherBusy by mutableStateOf(false)
+    var otherError by mutableStateOf<String?>(null)
+
+    fun openOtherClass() {
+        screen = Screen.OtherClass
+        if (otherClasses.isEmpty()) loadOther()
+    }
+
+    fun loadOther() {
+        otherError = null
+        viewModelScope.launch {
+            otherBusy = true
+            try {
+                val base = app.prefs.edatangBase
+                val master = studentsCache ?: withContext(Dispatchers.IO) { EDatang.students(base) }.also { studentsCache = it }
+                otherClasses = master.map { it.cls.trim() }.filter { it.isNotEmpty() }.distinct().sortedWith(compareBy({ if (it == "PB") "0" else it.take(1) }, { it }))
+                val cls = otherClass ?: Logic.classCode(className ?: "")?.takeIf { it in otherClasses } ?: otherClasses.firstOrNull()
+                otherClass = cls
+                if (cls != null) {
+                    val att = withContext(Dispatchers.IO) { EDatang.attendance(base, Logic.apiDate(otherDate)) }
+                    val byName = EDatang.byName(att)
+                    otherList = master.filter { it.cls.trim() == cls }
+                        .map { st ->
+                            val r = byName[Logic.normName(st.name)]
+                            ApiStudent(st.name, r != null, r?.time, r?.late == true)
+                        }
+                        .sortedWith(compareBy({ it.present }, { it.name }))
+                }
+            } catch (e: Exception) {
+                otherError = "Couldn't read eDatang: ${e.message}"
+                Notifier.failed(app, "Semak kelas lain", e.message ?: "error")
+            } finally { otherBusy = false }
         }
     }
 

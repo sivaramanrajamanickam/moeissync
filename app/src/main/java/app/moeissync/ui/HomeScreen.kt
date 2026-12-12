@@ -101,6 +101,7 @@ fun HomeScreen(vm: MainVm) {
                     }
                 },
                 actions = {
+                    TextButton(onClick = { vm.openOtherClass() }) { Text("Kelas lain") }
                     IconButton(onClick = { vm.screen = Screen.Settings }) {
                         Icon(Icons.Default.Settings, contentDescription = "Settings")
                     }

@@ -43,6 +43,7 @@ class MainActivity : ComponentActivity() {
                     Screen.Proof -> ProofScreen(vm)
                     Screen.Settings -> SettingsScreen(vm)
                     Screen.Crashes -> CrashScreen(onBack = { vm.screen = Screen.Settings })
+                    Screen.OtherClass -> app.moeissync.ui.OtherClassScreen(vm)
                 }
                 if (vm.askCreds) {
                     CredsDialog(
