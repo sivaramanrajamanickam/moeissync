@@ -22,7 +22,8 @@ enum class Mark { CHECKED_IN, NO_CHECKIN, NOT_IN_EDATANG, NO_DATA }
 data class StudentRow(
     val id: String,
     val name: String,
-    val present: Boolean,
+    /** idMe column: true hadir, false tidak hadir, null not marked yet (new day). */
+    val present: Boolean?,
     val kategori: String?,
     val sebab: String?,
     val mark: Mark,
@@ -33,8 +34,8 @@ data class StudentRow(
     /** What eDatang alone suggests; null when eDatang can't tell. */
     val edatangPresent: Boolean?,
 ) {
-    val disagrees get() = edatangPresent != null && edatangPresent != present
-    val complete get() = present || (!kategori.isNullOrEmpty() && !sebab.isNullOrEmpty())
+    val disagrees get() = edatangPresent != null && present != null && edatangPresent != present
+    val complete get() = present == true || (present == false && !kategori.isNullOrEmpty() && !sebab.isNullOrEmpty())
 }
 
 data class DayInfo(
@@ -149,19 +150,18 @@ class MainVm : ViewModel() {
                     runCatching { EDatang.students(base) }.getOrNull()
                 }?.also { studentsCache = it }
                 lastMoeis = moeisDay; lastAtt = att; lastMaster = master
+                lastSaved = moeisDay.confirmed || moeisDay.students.any { it.kategori != null }
                 val saved = moeisDay.confirmed || moeisDay.students.any { it.kategori != null }
                 day = DayInfo(cid, className ?: cid, d, moeisDay.confirmed, moeisDay.holidayNote, att.size, saved)
-                buildRows(useEDatang = !saved)
+                buildRows()
                 if (moeisOnly.isNotEmpty() || edatangOnly.isNotEmpty()) {
                     showNameDiff = true
                     Notifier.warn(app, "Name differences found", "${moeisOnly.size + edatangOnly.size} name(s) differ between MOEIS and eDatang. Open the app to review.")
                 }
                 notice = when {
                     moeisDay.students.isEmpty() -> "MOEIS returned no students for this class and date."
-                    saved -> "MOEIS already has attendance saved for this day" +
-                        (if (moeisDay.confirmed) " and it is disahkan" else "") +
-                        ", so you're seeing the MOEIS version. Students where eDatang disagrees are flagged."
-                    att.isEmpty() -> "eDatang has no check-ins for ${Logic.moeisDate(d)} (holiday or weekend?). Showing what MOEIS has."
+                    att.isEmpty() -> "The API has no check-ins for ${Logic.moeisDate(d)} (holiday or weekend?)."
+                    !saved -> "New day: the idMe column is empty. Tap \"Ikut API untuk semua\" or mark each student."
                     else -> null
                 }
             } catch (e: Moeis.NotLoggedIn) {
@@ -178,6 +178,7 @@ class MainVm : ViewModel() {
     private var lastMoeis: Moeis.Day? = null
     private var lastAtt: List<EDatang.Rec> = emptyList()
     private var lastMaster: List<EDatang.Rec>? = null
+    private var lastSaved = false
 
     var moeisOnly by mutableStateOf<List<String>>(emptyList())
     var edatangOnly by mutableStateOf<List<String>>(emptyList())
@@ -185,23 +186,21 @@ class MainVm : ViewModel() {
 
     fun linkName(edName: String, moeisId: String) {
         app.prefs.setAlias(Logic.normName(edName), moeisId)
-        buildRows(usingEDatang)
+        buildRows(keepEdits = true)
     }
 
     fun ignoreName(edName: String) {
         app.prefs.setIgnored(Logic.normName(edName), true)
-        buildRows(usingEDatang)
+        buildRows(keepEdits = true)
     }
 
     val moeisStudents get() = lastMoeis?.students ?: emptyList()
 
     /** true = rows follow eDatang, false = rows follow what MOEIS has saved. */
-    var usingEDatang by mutableStateOf(true)
-
-    fun buildRows(useEDatang: Boolean) {
+    fun buildRows(keepEdits: Boolean = false) {
+        val old = if (keepEdits) rows.associateBy { it.id } else emptyMap()
         val moeisDay = lastMoeis ?: return
         val att = lastAtt
-        usingEDatang = useEDatang
         val aliases = app.prefs.aliases()
         val ignored = app.prefs.ignored()
         val idToNorm = moeisDay.students.associate { it.id to Logic.normName(it.name) }
@@ -238,11 +237,13 @@ class MainVm : ViewModel() {
                 Mark.NO_CHECKIN -> false
                 else -> null
             }
-            val present = if (useEDatang) edPresent ?: moeisPresent else moeisPresent
+            // idMe column starts as MOEIS has it; on a day never saved it starts empty.
+            val prev = old[s.id]
+            val present: Boolean? = prev?.present ?: if (lastSaved) moeisPresent else null
             rows += StudentRow(
                 id = s.id, name = s.name, present = present,
-                kategori = if (present) null else s.kategori,
-                sebab = if (present) null else s.sebab,
+                kategori = prev?.kategori ?: if (present == false) s.kategori else null,
+                sebab = prev?.sebab ?: if (present == false) s.sebab else null,
                 mark = mark, time = rec?.time, late = rec?.late == true,
                 moeisKategori = s.kategori, moeisSebab = s.sebab,
                 edatangPresent = edPresent,
@@ -266,15 +267,31 @@ class MainVm : ViewModel() {
 
     fun markAllPresent() { rows.indices.forEach { setPresent(it, true) } }
 
-    val absentRows get() = rows.filter { !it.present }
+    val absentRows get() = rows.filter { it.present == false }
+
+    /** Copy the API (eDatang) answer into the idMe column for one student. */
+    fun useApi(i: Int) {
+        val r = rows[i]
+        r.edatangPresent?.let { setPresent(i, it) }
+    }
+
+    /** Copy the API answer into the idMe column for every student eDatang knows about. */
+    fun useApiForAll() { rows.indices.forEach { useApi(it) } }
+
+    /** Put the idMe column back to what MOEIS has saved. */
+    fun resetToIdme() { buildRows(keepEdits = false) }
 
     /** Returns an error message, or null when ready to upload. */
     fun validate(): String? {
         if (day == null || rows.isEmpty()) return "Import the class first."
-        val missing = rows.count { !it.complete }
-        if (missing > 0) {
+        val unmarked = rows.count { it.present == null }
+        val noReason = rows.count { it.present == false && !it.complete }
+        if (unmarked + noReason > 0) {
             showErrors = true
-            return "Choose Kategori and Sebab for $missing absent student${if (missing > 1) "s" else ""}."
+            return listOfNotNull(
+                if (unmarked > 0) "$unmarked student(s) not marked Hadir or Tidak Hadir yet" else null,
+                if (noReason > 0) "$noReason absent student(s) need Kategori and Sebab" else null,
+            ).joinToString(". ") + "."
         }
         return null
     }

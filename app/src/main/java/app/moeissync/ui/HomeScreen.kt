@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -111,12 +112,14 @@ fun HomeScreen(vm: MainVm) {
             if (vm.rows.isNotEmpty()) {
                 Surface(shadowElevation = 8.dp) {
                     Column(Modifier.padding(12.dp)) {
-                        val absent = vm.rows.count { !it.present }
-                        Text(
-                            "${vm.rows.size - absent} hadir · $absent tidak hadir",
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(bottom = 8.dp),
-                        )
+                        val hadir = vm.rows.count { it.present == true }
+                        val absent = vm.rows.count { it.present == false }
+                        val blank = vm.rows.count { it.present == null }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(bottom = 8.dp)) {
+                            Chip("$hadir Hadir", Present, PresentBg)
+                            Chip("$absent Tidak Hadir", Absent, AbsentBg)
+                            if (blank > 0) Chip("$blank belum ditanda", Late, Color(0xFFFFF3E0))
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             OutlinedButton(
                                 onClick = { vm.error = vm.validate(); if (vm.error == null) confirm = false },
@@ -150,6 +153,7 @@ fun HomeScreen(vm: MainVm) {
             vm.error?.let { item { Banner(it, Absent, AbsentBg) } }
             vm.notice?.let { item { Banner(it, Color(0xFF1A237E), Color(0xFFE8EAF6)) } }
             if (vm.day != null) item { DayCard(vm) }
+            if (vm.rows.isNotEmpty()) item { ColumnHeader() }
             itemsIndexed(vm.rows, key = { _, r -> r.id }) { i, r -> StudentCard(vm, i, r) }
         }
     }
@@ -292,141 +296,188 @@ private fun DayCard(vm: MainVm) {
                     }
                 }
             }
-            if (d.moeisSaved) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
-                    Text(
-                        if (vm.usingEDatang) "Showing: eDatang version" else "Showing: what MOEIS has saved",
-                        fontSize = 13.sp, modifier = Modifier.weight(1f),
-                    )
-                    TextButton(onClick = { vm.buildRows(!vm.usingEDatang) }) {
-                        Text(if (vm.usingEDatang) "Use MOEIS" else "Use eDatang")
-                    }
-                }
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { vm.useApiForAll() }, modifier = Modifier.weight(1f)) { Text("Ikut API untuk semua", fontSize = 13.sp) }
+                OutlinedButton(onClick = { vm.resetToIdme() }, modifier = Modifier.weight(1f)) { Text("Reset ikut idMe", fontSize = 13.sp) }
             }
-            Row(Modifier.padding(top = 4.dp)) {
-                TextButton(onClick = { vm.markAllPresent() }) { Text("Mark all hadir") }
-                TextButton(onClick = { vm.importDay() }) { Text("Re-import") }
-                if (d.confirmed) TextButton(onClick = { vm.openProof() }) { Text("View in MOEIS") }
+            Row {
+                TextButton(onClick = { vm.markAllPresent() }) { Text("Semua hadir") }
+                TextButton(onClick = { vm.importDay() }) { Text("Muat semula") }
+                TextButton(onClick = { vm.openProof() }) { Text("Lihat di MOEIS") }
             }
         }
+    }
+}
+
+private const val W_API = 0.30f
+private const val W_IDME = 0.32f
+private const val W_SEBAB = 0.38f
+
+@Composable
+private fun ColumnHeader() {
+    Row(
+        Modifier.fillMaxWidth().background(Color(0xFFE8EAF6), RoundedCornerShape(12.dp)).padding(horizontal = 10.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text("API eDatang\n(panduan)", Modifier.weight(W_API), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.DarkGray)
+        Text("idMe\n(rasmi)", Modifier.weight(W_IDME), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Indigo, textAlign = TextAlign.Center)
+        Text("Sebab\ntidak hadir", Modifier.weight(W_SEBAB), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Absent)
     }
 }
 
 @Composable
 private fun StudentCard(vm: MainVm, i: Int, r: StudentRow) {
     val missing = vm.showErrors && !r.complete
+    var picking by remember { mutableStateOf(false) }
+    val bg = when (r.present) { true -> Color.White; false -> Color(0xFFFFF7F7); null -> Color(0xFFFFFBF2) }
     Card(
-        colors = CardDefaults.cardColors(containerColor = if (r.present) Color.White else AbsentBg),
-        border = if (missing) BorderStroke(2.dp, Absent) else null,
-        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = bg),
+        border = if (missing) BorderStroke(2.dp, Absent) else if (r.disagrees) BorderStroke(1.dp, Late) else null,
+        shape = RoundedCornerShape(16.dp),
     ) {
-        Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+        Column(Modifier.padding(horizontal = 10.dp, vertical = 10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
-                    Modifier.size(30.dp).background(if (r.present) PresentBg else Color.White, CircleShape),
+                    Modifier.size(24.dp).background(Color(0xFFE8EAF6), CircleShape),
                     contentAlignment = Alignment.Center,
-                ) { Text("${i + 1}", fontSize = 12.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center) }
-                Spacer(Modifier.width(10.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(r.name, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                    StatusLine(r)
-                }
+                ) { Text("${i + 1}", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Indigo) }
+                Spacer(Modifier.width(8.dp))
+                Text(r.name, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, modifier = Modifier.weight(1f))
             }
             Spacer(Modifier.height(8.dp))
-            PresenceToggle(r.present) { vm.setPresent(i, it) }
-            if (!r.present) {
-                Spacer(Modifier.height(6.dp))
-                QuickKategori(r.kategori) { vm.setKategori(i, it) }
-                Spacer(Modifier.height(6.dp))
-                Dropdown(
-                    label = "Kategori",
-                    options = Reasons.kategori,
-                    selected = Reasons.kategori.firstOrNull { it.code == r.kategori },
-                    text = { it.name },
-                    onSelect = { vm.setKategori(i, it.code) },
-                    isError = missing && r.kategori.isNullOrEmpty(),
-                    modifier = Modifier.fillMaxWidth(),
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                // 1: API guidance
+                ApiPanel(r, Modifier.weight(W_API)) { vm.useApi(i) }
+                // 2: official idMe status
+                Box(Modifier.weight(W_IDME)) { PresenceToggle(r.present) { vm.setPresent(i, it) } }
+                // 3: reason
+                Box(Modifier.weight(W_SEBAB)) { ReasonCell(r, missing) { picking = true } }
+            }
+            if (r.moeisSebab != null) {
+                Text(
+                    "Dalam idMe sekarang: ${Reasons.kategoriName(r.moeisKategori)} · ${Reasons.sebabName(r.moeisSebab)}",
+                    fontSize = 11.sp, color = Color.Gray, modifier = Modifier.padding(top = 6.dp),
                 )
-                Spacer(Modifier.height(6.dp))
-                val list = Reasons.sebabFor(r.kategori)
-                Dropdown(
-                    label = "Sebab",
-                    options = list,
-                    selected = list.firstOrNull { it.id == r.sebab },
-                    text = { it.name },
-                    onSelect = { vm.setSebab(i, it.id) },
-                    enabled = r.kategori != null,
-                    isError = missing && r.sebab.isNullOrEmpty(),
-                    placeholder = if (r.kategori == null) "Pilih kategori dahulu" else "Sila pilih",
-                    modifier = Modifier.fillMaxWidth(),
-                )
+            }
+        }
+    }
+    if (picking) ReasonDialog(
+        name = r.name, kategori = r.kategori, sebab = r.sebab,
+        onPick = { k, sb -> vm.setKategori(i, k); vm.setSebab(i, sb); picking = false },
+        onDismiss = { picking = false },
+    )
+}
+
+@Composable
+private fun ReasonCell(r: StudentRow, missing: Boolean, onClick: () -> Unit) {
+    when (r.present) {
+        true -> Text("—", color = Color.LightGray, modifier = Modifier.padding(start = 8.dp))
+        null -> Text("Tanda dahulu", color = Color.Gray, fontSize = 11.sp)
+        false -> {
+            val chosen = r.sebab != null
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .background(Color.White, RoundedCornerShape(10.dp))
+                    .border(if (missing && !chosen) 2.dp else 1.dp, if (chosen) Indigo else Absent, RoundedCornerShape(10.dp))
+                    .clickable { onClick() }
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+            ) {
+                if (chosen) {
+                    Text(Reasons.kategoriName(r.kategori), fontSize = 10.sp, color = Indigo, fontWeight = FontWeight.Bold, maxLines = 1)
+                    Text(Reasons.sebabName(r.sebab), fontSize = 11.sp, maxLines = 2)
+                } else {
+                    Text("Pilih sebab ▾", fontSize = 12.sp, color = Absent, fontWeight = FontWeight.SemiBold)
+                }
             }
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun NameDiffDialog(vm: MainVm) {
+private fun ReasonDialog(
+    name: String, kategori: String?, sebab: String?,
+    onPick: (String, String) -> Unit, onDismiss: () -> Unit,
+) {
+    var kat by remember { mutableStateOf(kategori ?: Reasons.kategori.first().code) }
     AlertDialog(
-        onDismissRequest = { vm.showNameDiff = false },
-        title = { Text("Name differences") },
+        onDismissRequest = onDismiss,
+        title = { Text(name, fontSize = 16.sp, fontWeight = FontWeight.Bold) },
         text = {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (vm.moeisOnly.isNotEmpty()) {
-                    item {
-                        Text("In MOEIS, but not in eDatang (${vm.moeisOnly.size})", fontWeight = FontWeight.Bold)
-                        Text("eDatang can't tell if they came. Check them and tick Hadir or Tidak yourself.", fontSize = 12.sp, color = Color.Gray)
-                    }
-                    items(vm.moeisOnly.size) { Text("• " + vm.moeisOnly[it], fontSize = 14.sp) }
-                }
-                if (vm.edatangOnly.isNotEmpty()) {
-                    item {
-                        Spacer(Modifier.height(6.dp))
-                        Text("In eDatang for this class, but not in MOEIS (${vm.edatangOnly.size})", fontWeight = FontWeight.Bold)
-                        Text("If it's the same student spelled differently, link it to the MOEIS name (remembered for next time). If the student left or moved class, ignore it. Students can only be added or removed in MOEIS itself.", fontSize = 12.sp, color = Color.Gray)
-                    }
-                    items(vm.edatangOnly.size) { idx ->
-                        val name = vm.edatangOnly[idx]
-                        Column {
-                            Text(name, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Dropdown(
-                                    label = "Same as MOEIS student",
-                                    options = vm.moeisStudents,
-                                    selected = null,
-                                    text = { it.name },
-                                    onSelect = { vm.linkName(name, it.id) },
-                                    placeholder = "Link…",
-                                    modifier = Modifier.weight(1f),
-                                )
-                                TextButton(onClick = { vm.ignoreName(name) }) { Text("Ignore") }
-                            }
-                        }
+            Column {
+                Text("Kategori", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                Spacer(Modifier.height(6.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Reasons.kategori.forEach { k ->
+                        val on = kat == k.code
+                        Box(
+                            Modifier
+                                .background(if (on) Indigo else Color.White, RoundedCornerShape(50))
+                                .border(1.dp, Indigo, RoundedCornerShape(50))
+                                .clickable { kat = k.code }
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                        ) { Text(k.name, color = if (on) Color.White else Indigo, fontSize = 11.sp) }
                     }
                 }
-                if (vm.moeisOnly.isEmpty() && vm.edatangOnly.isEmpty()) item { Text("All names match now. ✓") }
+                Spacer(Modifier.height(12.dp))
+                Text("Sebab", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                LazyColumn(Modifier.heightIn(max = 260.dp)) {
+                    items(Reasons.sebabFor(kat), key = { it.id }) { sb ->
+                        val on = sb.id == sebab && kat == kategori
+                        Text(
+                            (if (on) "● " else "○ ") + sb.name,
+                            fontSize = 14.sp,
+                            color = if (on) Indigo else Color.Unspecified,
+                            modifier = Modifier.fillMaxWidth().clickable { onPick(kat, sb.id) }.padding(vertical = 10.dp),
+                        )
+                    }
+                }
             }
         },
-        confirmButton = { TextButton(onClick = { vm.showNameDiff = false }) { Text("Done") } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Tutup") } },
     )
 }
 
 @Composable
-private fun PresenceToggle(present: Boolean, onChange: (Boolean) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().background(Color(0xFFF1F2F6), RoundedCornerShape(50)).padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+private fun ApiPanel(r: StudentRow, modifier: Modifier, onUse: () -> Unit) {
+    val (title, sub, fg, bgc) = when (r.mark) {
+        Mark.CHECKED_IN -> Quad(if (r.late) "✓ Hadir (lewat)" else "✓ Hadir", r.time ?: "", if (r.late) Late else Present, if (r.late) Color(0xFFFFF3E0) else PresentBg)
+        Mark.NO_CHECKIN -> Quad("✕ Tiada rekod", "tidak imbas masuk", Absent, AbsentBg)
+        Mark.NOT_IN_EDATANG -> Quad("? Nama tiada", "dalam senarai API", Late, Color(0xFFFFF3E0))
+        Mark.NO_DATA -> Quad("– Tiada data", "API kosong hari ini", Color.Gray, Color(0xFFF1F2F6))
+    }
+    Column(
+        modifier.background(bgc, RoundedCornerShape(12.dp)).padding(horizontal = 8.dp, vertical = 6.dp),
     ) {
-        listOf(true to "✓  Hadir", false to "✕  Tidak Hadir").forEach { (value, label) ->
+        Text(title, color = fg, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        if (sub.isNotEmpty()) Text(sub, color = fg, fontSize = 11.sp)
+        if (r.edatangPresent != null && r.present != r.edatangPresent) {
+            Text(
+                "← Guna",
+                color = Indigo, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.clickable { onUse() }.padding(top = 2.dp),
+            )
+        }
+    }
+}
+
+private data class Quad(val a: String, val b: String, val c: Color, val d: Color)
+
+@Composable
+private fun PresenceToggle(present: Boolean?, onChange: (Boolean) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        listOf(true to "✓ Hadir", false to "✕ Tidak").forEach { (value, label) ->
             val on = present == value
-            val fg = if (on) Color.White else if (value) Present else Absent
-            val bg = if (on) (if (value) Present else Absent) else Color.Transparent
+            val col = if (value) Present else Absent
             Box(
-                Modifier.weight(1f).height(38.dp)
-                    .background(bg, RoundedCornerShape(50))
+                Modifier.fillMaxWidth().height(32.dp)
+                    .background(if (on) col else Color.White, RoundedCornerShape(50))
+                    .border(1.dp, col, RoundedCornerShape(50))
                     .clickable { if (!on) onChange(value) },
                 contentAlignment = Alignment.Center,
-            ) { Text(label, color = fg, fontWeight = FontWeight.SemiBold, fontSize = 14.sp) }
+            ) { Text(label, color = if (on) Color.White else col, fontWeight = FontWeight.SemiBold, fontSize = 12.sp) }
         }
     }
 }
@@ -448,25 +499,3 @@ private fun QuickKategori(selected: String?, onPick: (String) -> Unit) {
     }
 }
 
-@Composable
-private fun StatusLine(r: StudentRow) {
-    val (text, color) = when (r.mark) {
-        Mark.CHECKED_IN -> ("eDatang: masuk ${r.time ?: ""}" + if (r.late) " · lewat" else "") to (if (r.late) Late else Present)
-        Mark.NO_CHECKIN -> "eDatang: tiada rekod masuk" to Absent
-        Mark.NOT_IN_EDATANG -> "Name not found in eDatang list" to Late
-        Mark.NO_DATA -> "eDatang: no data for this date" to Color.Gray
-    }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        if (r.mark == Mark.NOT_IN_EDATANG) Icon(Icons.Default.Warning, null, tint = Late, modifier = Modifier.size(14.dp).padding(end = 2.dp))
-        Text(text, fontSize = 12.sp, color = color)
-    }
-    if (r.disagrees) {
-        Text(
-            if (r.edatangPresent == true) "⚠ eDatang says hadir" else "⚠ eDatang says not checked in",
-            fontSize = 12.sp, color = Late, fontWeight = FontWeight.SemiBold,
-        )
-    }
-    if (r.moeisSebab != null) {
-        Text("MOEIS now: ${Reasons.sebabName(r.moeisSebab)}", fontSize = 12.sp, color = Color.Gray)
-    }
-}

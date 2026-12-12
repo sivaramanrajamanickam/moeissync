@@ -17,6 +17,14 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.compose.foundation.Image
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.Alignment
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -141,6 +149,9 @@ fun LoginScreen(vm: MainVm) {
     var status by remember { mutableStateOf("Opening idMe…") }
     var loading by remember { mutableStateOf(true) }
     val state = remember { LoginState() }
+    // The idMe pages stay hidden behind a progress card unless the user wants to see them
+    // or the app needs their help.
+    var showPage by remember { mutableStateOf(app.creds.load() == null || !app.prefs.autoLogin) }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -158,15 +169,17 @@ fun LoginScreen(vm: MainVm) {
         },
     ) { pad ->
         Column(Modifier.fillMaxSize().padding(pad)) {
-            Surface(color = MaterialTheme.colorScheme.primaryContainer) {
+            if (showPage) Surface(color = MaterialTheme.colorScheme.primaryContainer) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)) {
                     Text(status, fontSize = 13.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TextButton(onClick = { state.web?.loadUrl(Moeis.TABGURU) }) { Text("I'm logged in, open MOEIS") }
+                        if (app.creds.load() != null) TextButton(onClick = { showPage = false }) { Text("Hide page") }
                     }
                 }
             }
-            if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (loading && showPage) LinearProgressIndicator(Modifier.fillMaxWidth())
+          Box(Modifier.fillMaxSize()) {
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
                 factory = { c ->
@@ -190,18 +203,19 @@ fun LoginScreen(vm: MainVm) {
                                     }
                                     host.startsWith("moeispel") -> {
                                         if (state.hops++ < 4) { status = "Opening MOEIS Kehadiran…"; view.loadUrl(Moeis.TABGURU) }
-                                        else status = "Couldn't reach Kehadiran automatically. Open it from the MOEIS menu."
+                                        else { status = "Couldn't reach Kehadiran automatically. Open it from the MOEIS menu."; showPage = true }
                                     }
                                     // Any idMe page other than the login pages means we're in (usually /home).
                                     host.contains("idme") && !path.contains("login") && !path.contains("lupa") &&
                                         !path.contains("daftar") && !path.contains("register") && !path.contains("reset") -> {
                                         if (state.hops++ < 4) { status = "idMe OK, opening MOEIS Murid…"; view.loadUrl(Moeis.TABGURU) }
-                                        else status = "Tap \"I'm logged in, open MOEIS\" above."
+                                        else { status = "Tap \"I'm logged in, open MOEIS\" above."; showPage = true }
                                     }
                                     host.contains("idme") -> {
                                         val creds = app.creds.load()
                                         if (creds == null) {
                                             status = "Type your IC number and password to log in."
+                                            showPage = true
                                         } else {
                                             val auto = app.prefs.autoLogin && state.submits < 4
                                             view.evaluateJavascript(autofillJs(creds.ic, creds.password, auto)) { r ->
@@ -214,6 +228,7 @@ fun LoginScreen(vm: MainVm) {
                                                 }
                                                 if (app.prefs.autoLogin && state.submits >= 4 && did.isNotEmpty()) {
                                                     status = "Auto login stopped after 4 tries. Check your password in Settings, or log in by hand."
+                                                    showPage = true
                                                     Notifier.failed(ctx, "idMe login", "Auto login didn't get through. Check your saved password.")
                                                 }
                                             }
@@ -227,6 +242,25 @@ fun LoginScreen(vm: MainVm) {
                 },
                 onRelease = { it.stopLoading(); it.destroy(); state.web = null },
             )
+            if (!showPage) {
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    Column(
+                        Modifier.fillMaxSize().padding(32.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        CircularProgressIndicator()
+                        Spacer(Modifier.height(20.dp))
+                        Text("Logging in to idMe", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                        Spacer(Modifier.height(8.dp))
+                        Text(status, fontSize = 14.sp, color = Color.Gray, textAlign = TextAlign.Center)
+                        Spacer(Modifier.height(24.dp))
+                        OutlinedButton(onClick = { showPage = true }) { Text("Show idMe page") }
+                        TextButton(onClick = { vm.screen = Screen.Home }) { Text("Cancel") }
+                    }
+                }
+            }
+          }
         }
     }
 }
