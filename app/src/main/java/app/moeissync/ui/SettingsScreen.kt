@@ -146,6 +146,7 @@ fun SettingsScreen(vm: MainVm) {
                     TextButton(onClick = { vm.startLogin() }) { Text("Open idMe login now") }
                 }
             }
+            item { PathwaySection() }
             item {
                 Section("After Simpan & Sahkan") {
                     SwitchRow("Show MOEIS page and screenshot", "Opens the real MOEIS page so you can see and save proof", proof) {
@@ -295,6 +296,38 @@ fun CrashScreen(onBack: () -> Unit) {
                     }
                 }
             }
+        }
+    }
+}
+
+
+@Composable
+private fun PathwaySection() {
+    val prefs = App.instance.prefs
+    val ctx = LocalContext.current
+    var login by remember { mutableStateOf(prefs.idmeLoginUrl) }
+    var apps by remember { mutableStateOf(prefs.idmeAppsUrl) }
+    var link by remember { mutableStateOf(prefs.appLinkText) }
+    var keh by remember { mutableStateOf(prefs.kehadiranUrl) }
+    Section("Login pathway") {
+        Text(
+            "The app follows these steps after idMe login. If a link changes, edit it here, or open the idMe page " +
+                "during login and tap through yourself once: the app remembers the link you tapped and the Kehadiran page you reach.",
+            fontSize = 12.sp, color = Color.Gray,
+        )
+        OutlinedTextField(login, { login = it }, label = { Text("1. idMe login page") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(apps, { apps = it }, label = { Text("2. idMe Aplikasi page") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(link, { link = it }, label = { Text("3. Link to tap on Aplikasi") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(keh, { keh = it }, label = { Text("4. MOEIS Kehadiran page") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = {
+                prefs.idmeLoginUrl = login; prefs.idmeAppsUrl = apps; prefs.appLinkText = link; prefs.kehadiranUrl = keh
+                Toast.makeText(ctx, "Pathway saved", Toast.LENGTH_SHORT).show()
+            }) { Text("Save") }
+            TextButton(onClick = {
+                prefs.resetPathway()
+                login = prefs.idmeLoginUrl; apps = prefs.idmeAppsUrl; link = prefs.appLinkText; keh = prefs.kehadiranUrl
+            }) { Text("Reset to default") }
         }
     }
 }

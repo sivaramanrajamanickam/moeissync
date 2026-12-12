@@ -8,7 +8,8 @@ import org.json.JSONObject
 /** Talks to MOEIS Murid (moeispel.moe.gov.my) using the idMe session cookies. */
 object Moeis {
     const val BASE = "https://moeispel.moe.gov.my"
-    const val TABGURU = "$BASE/sahsiah/kehadiran/tabguru"
+    val TABGURU: String get() = runCatching { app.moeissync.App.instance.prefs.kehadiranUrl }
+        .getOrDefault(app.moeissync.data.Prefs.DEFAULT_KEHADIRAN)
     private const val LOAD = "$BASE/sahsiah/kehadiran/ajaxloadkehadiranharian"
     private const val SAVE = "$BASE/sahsiah/kehadiran/tabguru/kemaskiniKehadiranHarian"
 

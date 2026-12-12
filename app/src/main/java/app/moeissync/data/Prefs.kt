@@ -45,7 +45,31 @@ class Prefs(context: Context) {
 
     fun clearNameLinks() = p.edit().remove("aliases").remove("ignored").apply()
 
+    // ---- Login pathway (editable in Settings, learned when the user taps through) ----
+    var idmeLoginUrl: String
+        get() = p.getString("idmeLoginUrl", null) ?: DEFAULT_IDME_LOGIN
+        set(v) = p.edit().putString("idmeLoginUrl", v.trim()).apply()
+
+    var idmeAppsUrl: String
+        get() = p.getString("idmeAppsUrl", null) ?: DEFAULT_IDME_APPS
+        set(v) = p.edit().putString("idmeAppsUrl", v.trim()).apply()
+
+    var appLinkText: String
+        get() = p.getString("appLinkText", null) ?: DEFAULT_APP_LINK
+        set(v) = p.edit().putString("appLinkText", v.trim()).apply()
+
+    var kehadiranUrl: String
+        get() = p.getString("kehadiranUrl", null) ?: DEFAULT_KEHADIRAN
+        set(v) = p.edit().putString("kehadiranUrl", v.trim()).apply()
+
+    fun resetPathway() = p.edit().remove("idmeLoginUrl").remove("idmeAppsUrl")
+        .remove("appLinkText").remove("kehadiranUrl").apply()
+
     companion object {
         const val DEFAULT_EDATANG = "https://www.chsmelaka.com"
+        const val DEFAULT_IDME_LOGIN = "https://idme.moe.gov.my/login"
+        const val DEFAULT_IDME_APPS = "https://idme.moe.gov.my/list_aplikasi"
+        const val DEFAULT_APP_LINK = "Pengurusan Murid"
+        const val DEFAULT_KEHADIRAN = "https://moeispel.moe.gov.my/sahsiah/kehadiran/tabguru"
     }
 }

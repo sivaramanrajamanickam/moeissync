@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.moeissync.App
+import app.moeissync.CrashReporter
 import app.moeissync.MainVm
 import app.moeissync.Notifier
 import app.moeissync.Screen
@@ -72,7 +73,47 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private class LoginState { var submits = 0; var hops = 0; var done = false; var web: WebView? = null }
+private class LoginState {
+    var submits = 0; var hops = 0; var clicks = 0; var done = false; var web: WebView? = null
+    var lastClickText: String? = null; var lastClickHref: String? = null
+    val trace = mutableListOf<String>()
+}
+
+/** Lets the page tell the app which link the user tapped, so the path can be learned. */
+private class Recorder(val state: LoginState) {
+    @android.webkit.JavascriptInterface
+    fun clicked(text: String?, href: String?) {
+        state.lastClickText = text?.trim()?.take(80)
+        state.lastClickHref = href
+    }
+}
+
+private const val RECORD_JS = """
+(function(){
+  if (window.__moeisRec) return; window.__moeisRec = true;
+  document.addEventListener('click', function(e){
+    var a = e.target && e.target.closest ? e.target.closest('a') : null;
+    if (a && window.MoeisSyncRec) MoeisSyncRec.clicked((a.innerText || '').trim(), a.href || '');
+  }, true);
+})()
+"""
+
+/** On idMe's Aplikasi page: tap the app link (e.g. Pengurusan Murid) in this same window. */
+private fun clickAppJs(text: String) = """
+(function(text){
+  window.open = function(u){ if (u) location.href = u; return null; };
+  var links = Array.prototype.slice.call(document.querySelectorAll('a'));
+  var t = text.toLowerCase();
+  function txt(x){ return (x.innerText || '').trim().toLowerCase(); }
+  var a = links.filter(function(x){ return txt(x) === t; })[0]
+       || links.filter(function(x){ return t && txt(x).indexOf(t) >= 0; })[0]
+       || links.filter(function(x){ return /moeispel/.test(x.href) && txt(x); })[0];
+  if (!a) return 'notfound';
+  a.removeAttribute('target');
+  a.click();
+  return 'clicked:' + (a.innerText || '').trim();
+})(${JSONObject.quote(text)})
+"""
 private class ProofState { var web: WebView? = null; var injected = false }
 
 private const val IDME_LOGIN = "https://idme.moe.gov.my/login"
@@ -137,6 +178,8 @@ private fun newWebView(ctx: Context): WebView = WebView(ctx).apply {
     settings.useWideViewPort = true
     settings.builtInZoomControls = true
     settings.displayZoomControls = false
+    settings.javaScriptCanOpenWindowsAutomatically = true
+    settings.setSupportMultipleWindows(false)
     CookieManager.getInstance().setAcceptCookie(true)
     CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
 }
@@ -160,7 +203,7 @@ fun LoginScreen(vm: MainVm) {
                 title = { Text("Log in to idMe", fontWeight = FontWeight.Bold) },
                 navigationIcon = { IconButton(onClick = { vm.screen = Screen.Home }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
                 actions = {
-                    IconButton(onClick = { state.submits = 0; state.hops = 0; state.web?.loadUrl(IDME_LOGIN) }) {
+                    IconButton(onClick = { state.submits = 0; state.hops = 0; state.clicks = 0; state.web?.loadUrl(app.prefs.idmeLoginUrl) }) {
                         Icon(Icons.Default.Refresh, "Start again")
                     }
                 },
@@ -194,22 +237,47 @@ fun LoginScreen(vm: MainVm) {
                                 val u = Uri.parse(url)
                                 val host = u.host ?: ""
                                 val path = (u.path ?: "").lowercase()
+                                state.trace += host + (u.path ?: "")
+                                val prefs = app.prefs
+                                val appsPath = Uri.parse(prefs.idmeAppsUrl).path?.lowercase() ?: "/list_aplikasi"
+                                if (host.contains("idme")) view.evaluateJavascript(RECORD_JS, null)
+                                fun stuck(msg: String) {
+                                    status = msg
+                                    showPage = true
+                                    CrashReporter.write(ctx, null, Exception("Login path stuck: $msg\nPages: " + state.trace.joinToString(" > ")), fatal = false)
+                                    Notifier.failed(ctx, "Opening MOEIS", msg)
+                                }
                                 when {
-                                    host.startsWith("moeispel") && url.startsWith(Moeis.TABGURU) -> {
+                                    host.startsWith("moeispel") && (url.startsWith(Moeis.TABGURU) ||
+                                        (showPage && path.contains("kehadiran"))) -> {
                                         state.done = true
                                         status = "Logged in ✓"
+                                        // Learn the path if the user tapped through it themselves.
+                                        if (!url.startsWith(Moeis.TABGURU)) prefs.kehadiranUrl = url.substringBefore("?")
+                                        val clicked = state.lastClickText
+                                        if (showPage && !clicked.isNullOrBlank() && state.lastClickHref?.contains("moeispel") == true) {
+                                            prefs.appLinkText = clicked
+                                        }
                                         CookieManager.getInstance().flush()
                                         vm.onLoginSuccess()
                                     }
                                     host.startsWith("moeispel") -> {
-                                        if (state.hops++ < 4) { status = "Opening MOEIS Kehadiran…"; view.loadUrl(Moeis.TABGURU) }
-                                        else { status = "Couldn't reach Kehadiran automatically. Open it from the MOEIS menu."; showPage = true }
+                                        if (state.hops++ < 4) { status = "Opening Pengurusan Sahsiah → Kehadiran…"; view.loadUrl(Moeis.TABGURU) }
+                                        else stuck("Couldn't reach Kehadiran. Open it from the MOEIS menu; the app will remember it.")
                                     }
-                                    // Any idMe page other than the login pages means we're in (usually /home).
+                                    host.contains("idme") && path.startsWith(appsPath) -> {
+                                        if (state.clicks++ < 3) {
+                                            status = "Opening ${prefs.appLinkText}…"
+                                            view.evaluateJavascript(clickAppJs(prefs.appLinkText)) { r ->
+                                                if (r?.contains("notfound") == true) stuck("Couldn't find \"${prefs.appLinkText}\" on the Aplikasi page. Tap it yourself; the app will remember it.")
+                                            }
+                                        } else stuck("Pengurusan Murid didn't open. Tap it yourself; the app will remember it.")
+                                    }
+                                    // Any other idMe page after login (usually /home): go to Aplikasi.
                                     host.contains("idme") && !path.contains("login") && !path.contains("lupa") &&
                                         !path.contains("daftar") && !path.contains("register") && !path.contains("reset") -> {
-                                        if (state.hops++ < 4) { status = "idMe OK, opening MOEIS Murid…"; view.loadUrl(Moeis.TABGURU) }
-                                        else { status = "Tap \"I'm logged in, open MOEIS\" above."; showPage = true }
+                                        if (state.hops++ < 4) { status = "Logged in to idMe. Opening Aplikasi…"; view.loadUrl(prefs.idmeAppsUrl) }
+                                        else stuck("Stuck on idMe. Tap Aplikasi → Pengurusan Murid yourself.")
                                     }
                                     host.contains("idme") -> {
                                         val creds = app.creds.load()
@@ -237,7 +305,8 @@ fun LoginScreen(vm: MainVm) {
                                 }
                             }
                         }
-                        wv.loadUrl(IDME_LOGIN)
+                        wv.addJavascriptInterface(Recorder(state), "MoeisSyncRec")
+                        wv.loadUrl(app.prefs.idmeLoginUrl)
                     }
                 },
                 onRelease = { it.stopLoading(); it.destroy(); state.web = null },
