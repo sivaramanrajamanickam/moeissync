@@ -499,3 +499,49 @@ private fun QuickKategori(selected: String?, onPick: (String) -> Unit) {
     }
 }
 
+
+@Composable
+private fun NameDiffDialog(vm: MainVm) {
+    AlertDialog(
+        onDismissRequest = { vm.showNameDiff = false },
+        title = { Text("Name differences") },
+        text = {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (vm.moeisOnly.isNotEmpty()) {
+                    item {
+                        Text("In MOEIS, but not in eDatang (${vm.moeisOnly.size})", fontWeight = FontWeight.Bold)
+                        Text("eDatang can't tell if they came. Check them and tick Hadir or Tidak yourself.", fontSize = 12.sp, color = Color.Gray)
+                    }
+                    items(vm.moeisOnly.size) { Text("• " + vm.moeisOnly[it], fontSize = 14.sp) }
+                }
+                if (vm.edatangOnly.isNotEmpty()) {
+                    item {
+                        Spacer(Modifier.height(6.dp))
+                        Text("In eDatang for this class, but not in MOEIS (${vm.edatangOnly.size})", fontWeight = FontWeight.Bold)
+                        Text("If it's the same student spelled differently, link it to the MOEIS name (remembered for next time). If the student left or moved class, ignore it. Students can only be added or removed in MOEIS itself.", fontSize = 12.sp, color = Color.Gray)
+                    }
+                    items(vm.edatangOnly.size) { idx ->
+                        val name = vm.edatangOnly[idx]
+                        Column {
+                            Text(name, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Dropdown(
+                                    label = "Same as MOEIS student",
+                                    options = vm.moeisStudents,
+                                    selected = null,
+                                    text = { it.name },
+                                    onSelect = { vm.linkName(name, it.id) },
+                                    placeholder = "Link…",
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TextButton(onClick = { vm.ignoreName(name) }) { Text("Ignore") }
+                            }
+                        }
+                    }
+                }
+                if (vm.moeisOnly.isEmpty() && vm.edatangOnly.isEmpty()) item { Text("All names match now. ✓") }
+            }
+        },
+        confirmButton = { TextButton(onClick = { vm.showNameDiff = false }) { Text("Done") } },
+    )
+}
