@@ -243,7 +243,7 @@ private fun PickerCard(vm: MainVm, busy: Boolean, onPickDate: () -> Unit) {
             ) {
                 Icon(Icons.Default.Refresh, null)
                 Spacer(Modifier.width(8.dp))
-                Text("Import attendance")
+                Text("Muat Turun Kehadiran")
             }
         }
     }

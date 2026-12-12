@@ -69,31 +69,55 @@ private class ProofState { var web: WebView? = null; var injected = false }
 
 private const val IDME_LOGIN = "https://idme.moe.gov.my/login"
 
-/** Fills the idMe form. Step 1 asks for the IC number, step 2 for the password. */
+/**
+ * idMe login has two pages (recorded 12 Dec 2026):
+ *  1. /login: IC number box (#ic) + "Daftar Masuk".
+ *  2. /loginverification/...: shows your security phrase; tick #check_log
+ *     ("Ya, ini adalah Kata Kunci Keselamatan saya"), which reveals #password and
+ *     the #log_open_form "Daftar Masuk" button.
+ * Then idMe lands on /home.
+ */
 private fun autofillJs(ic: String, pw: String, submit: Boolean) = """
 (function(ic, pw, submit){
-  function vis(e){ return !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length); }
+  function vis(e){ return !!(e && (e.offsetWidth || e.offsetHeight || e.getClientRects().length)); }
   function setVal(el, v){
     var d = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
     d.set.call(el, v);
     el.dispatchEvent(new Event('input', {bubbles:true}));
     el.dispatchEvent(new Event('change', {bubbles:true}));
   }
-  var pwEl = Array.prototype.filter.call(document.querySelectorAll('input[type=password]'), vis)[0];
-  var txt = Array.prototype.filter.call(
-    document.querySelectorAll('input[type=text],input[type=tel],input[type=number],input[type=email],input:not([type])'), vis)[0];
-  var did = '';
-  if (txt && !txt.value) { setVal(txt, ic); did = 'ic'; }
-  if (pwEl) { setVal(pwEl, pw); did = did ? 'both' : 'pw'; }
-  if (submit && did) {
-    var f = (pwEl || txt).form;
-    var b = (f && f.querySelector('button[type=submit],input[type=submit]')) ||
-      Array.prototype.find.call(document.querySelectorAll('button,input[type=button],a.btn'), function(x){
-        return /daftar masuk|log ?masuk|login|seterusnya|next|hantar/i.test(x.innerText || x.value || '');
-      });
-    setTimeout(function(){ if (b) b.click(); else if (f) f.submit(); }, 500);
+  function visibleSubmit(scope){
+    var list = (scope || document).querySelectorAll('button[type=submit],input[type=submit],button');
+    for (var i = 0; i < list.length; i++) {
+      var b = list[i];
+      if (vis(b) && /daftar masuk|log ?masuk|login/i.test(b.innerText || b.value || '')) return b;
+    }
+    return null;
   }
-  return did;
+  var icEl = document.getElementById('ic') || document.querySelector('input[name=ic]');
+  var cb = document.getElementById('check_log') || document.querySelector('input[name=check]');
+  var pwEl = document.getElementById('password') || document.querySelector('input[type=password]');
+  if (cb && !vis(icEl)) {
+    if (!cb.checked) cb.click();
+    setTimeout(function(){
+      if (pwEl) setVal(pwEl, pw);
+      if (submit) setTimeout(function(){
+        var b = document.getElementById('log_open_form');
+        if (!vis(b)) b = visibleSubmit(pwEl && pwEl.form);
+        if (b) b.click();
+      }, 400);
+    }, 600);
+    return 'pw';
+  }
+  if (vis(icEl)) {
+    setVal(icEl, ic);
+    if (submit) setTimeout(function(){
+      var b = visibleSubmit(icEl.form);
+      if (b) b.click(); else if (icEl.form) icEl.form.submit();
+    }, 400);
+    return 'ic';
+  }
+  return '';
 })(${JSONObject.quote(ic)}, ${JSONObject.quote(pw)}, $submit)
 """
 
@@ -168,25 +192,28 @@ fun LoginScreen(vm: MainVm) {
                                         if (state.hops++ < 4) { status = "Opening MOEIS Kehadiran…"; view.loadUrl(Moeis.TABGURU) }
                                         else status = "Couldn't reach Kehadiran automatically. Open it from the MOEIS menu."
                                     }
-                                    host.contains("idme") && (path.contains("list_aplikasi") || path.contains("dashboard") || path.contains("utama")) -> {
-                                        if (state.hops++ < 4) { status = "idMe OK, opening MOEIS Murid…"; view.loadUrl(Moeis.BASE) }
+                                    // Any idMe page other than the login pages means we're in (usually /home).
+                                    host.contains("idme") && !path.contains("login") && !path.contains("lupa") &&
+                                        !path.contains("daftar") && !path.contains("register") && !path.contains("reset") -> {
+                                        if (state.hops++ < 4) { status = "idMe OK, opening MOEIS Murid…"; view.loadUrl(Moeis.TABGURU) }
+                                        else status = "Tap \"I'm logged in, open MOEIS\" above."
                                     }
                                     host.contains("idme") -> {
                                         val creds = app.creds.load()
                                         if (creds == null) {
                                             status = "Type your IC number and password to log in."
                                         } else {
-                                            val auto = app.prefs.autoLogin && state.submits < 3
+                                            val auto = app.prefs.autoLogin && state.submits < 4
                                             view.evaluateJavascript(autofillJs(creds.ic, creds.password, auto)) { r ->
                                                 val did = r?.trim('"') ?: ""
                                                 if (did.isNotEmpty()) {
                                                     if (auto) {
                                                         state.submits++
-                                                        status = if (did == "ic") "Filling in your IC number…" else "Logging in…"
+                                                        status = if (did == "ic") "Step 1 of 2: IC number…" else "Step 2 of 2: ticking your security phrase and entering password…"
                                                     } else status = "Filled in. Tap Daftar Masuk."
                                                 }
-                                                if (app.prefs.autoLogin && state.submits >= 3 && did.isNotEmpty()) {
-                                                    status = "Auto login stopped after 3 tries. Check your password in Settings, or log in by hand."
+                                                if (app.prefs.autoLogin && state.submits >= 4 && did.isNotEmpty()) {
+                                                    status = "Auto login stopped after 4 tries. Check your password in Settings, or log in by hand."
                                                     Notifier.failed(ctx, "idMe login", "Auto login didn't get through. Check your saved password.")
                                                 }
                                             }
